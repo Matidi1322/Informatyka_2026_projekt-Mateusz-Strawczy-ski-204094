@@ -1,0 +1,422 @@
+import sys
+import datetime
+from PyQt5.QtWidgets import (QApplication, QWidget, QPushButton, QLabel, 
+                             QVBoxLayout, QHBoxLayout, QTabWidget, QTextEdit, 
+                             QListWidget, QGroupBox, QSlider)
+from PyQt5.QtCore import Qt, QTimer, QPointF
+from PyQt5.QtGui import QPainter, QColor, QPen, QPainterPath
+
+
+class Rura:
+    def __init__(self, punkty, grubosc=12, kolor=Qt.gray):
+        self.punkty = [QPointF(float(p[0]), float(p[1])) for p in punkty]
+        self.grubosc = grubosc
+        self.kolor_rury = kolor
+        self.kolor_cieczy = QColor(0, 180, 255)
+        self.czy_plynie = False
+
+    def ustaw_przeplyw(self, plynie):
+        self.czy_plynie = plynie
+
+    def draw(self, painter):
+        if len(self.punkty) < 2: return
+        path = QPainterPath()
+        path.moveTo(self.punkty[0])
+        for p in self.punkty[1:]: path.lineTo(p)
+
+        pen_rura = QPen(self.kolor_rury, self.grubosc, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        painter.setPen(pen_rura); painter.setBrush(Qt.NoBrush)
+        painter.drawPath(path)
+
+        if self.czy_plynie:
+            pen_ciecz = QPen(self.kolor_cieczy, self.grubosc - 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(pen_ciecz)
+            painter.drawPath(path)
+
+class Pompa:
+    def __init__(self, x, y):
+        self.x = x; self.y = y; self.r = 20
+        self.aktywna = False
+
+    def przelacz(self): self.aktywna = not self.aktywna
+
+    def draw(self, painter):
+        painter.setPen(QPen(Qt.white, 2))
+        painter.setBrush(QColor(0, 200, 0) if self.aktywna else QColor(100, 100, 100))
+        painter.drawEllipse(int(self.x - self.r), int(self.y - self.r), int(2*self.r), int(2*self.r))
+        painter.setPen(Qt.black); painter.drawText(int(self.x - 5), int(self.y + 5), "P")
+
+class Zbiornik:
+    def __init__(self, x, y, width=100, height=140, nazwa="", ma_grzalke=False):
+        self.x = x; self.y = y; self.width = width; self.height = height
+        self.nazwa = nazwa
+        self.pojemnosc = 100.0
+        self.aktualna_ilosc = 0.0
+        self.poziom = 0.0
+        self.ma_grzalke = ma_grzalke
+        self.grzalka_wlaczona = False
+        self.temperatura = 20.0
+
+    def ustaw_poczatkowy_stan(self, ilosc):
+        self.aktualna_ilosc = min(self.pojemnosc, max(0.0, ilosc))
+        self.aktualizuj_poziom()
+
+    def dodaj_ciecz(self, ilosc, temp_zasilania=20.0):
+        wolne = self.pojemnosc - self.aktualna_ilosc
+        dodano = min(ilosc, wolne)
+        if self.aktualna_ilosc + dodano > 0:
+            nowa_temp = ((self.aktualna_ilosc * self.temperatura) + (dodano * temp_zasilania)) / (self.aktualna_ilosc + dodano)
+            self.temperatura = nowa_temp
+        self.aktualna_ilosc += dodano
+        self.aktualizuj_poziom()
+        return dodano
+
+    def usun_ciecz(self, ilosc):
+        usunieto = min(ilosc, self.aktualna_ilosc)
+        self.aktualna_ilosc -= usunieto
+        self.aktualizuj_poziom()
+        return usunieto, self.temperatura
+
+    def aktualizuj_poziom(self): self.poziom = self.aktualna_ilosc / self.pojemnosc
+    def czy_pusty(self): return self.aktualna_ilosc <= 0.1
+    def czy_pelny(self): return self.aktualna_ilosc >= self.pojemnosc - 0.1
+
+    def punkt_gora_srodek(self): return (self.x + self.width / 2, self.y)
+    def punkt_dol_srodek(self): return (self.x + self.width / 2, self.y + self.height)
+    def punkt_lewa_srodek(self): return (self.x, self.y + self.height / 2)
+
+    def symuluj_temp(self):
+        if self.ma_grzalke and self.grzalka_wlaczona and self.aktualna_ilosc > 0:
+            self.temperatura += 0.5
+        else:
+            if self.temperatura > 20.0: self.temperatura -= 0.05
+        self.temperatura = max(20.0, min(100.0, self.temperatura))
+
+    def draw(self, painter):
+        if self.poziom > 0:
+            h_cieczy = self.height * self.poziom
+            y_start = self.y + self.height - h_cieczy
+            painter.setPen(Qt.NoPen)
+            t_factor = (self.temperatura - 20.0) / 80.0
+            r, g, b = int(255 * t_factor), int(120 - 120 * t_factor), int(255 - 255 * t_factor)
+            painter.setBrush(QColor(r, g, b, 200))
+            painter.drawRect(int(self.x + 3), int(y_start), int(self.width - 6), int(h_cieczy - 2))
+        
+        pen = QPen(Qt.white, 4); pen.setJoinStyle(Qt.MiterJoin)
+        painter.setPen(pen); painter.setBrush(Qt.NoBrush)
+        painter.drawRect(int(self.x), int(self.y), int(self.width), int(self.height))
+
+        if self.ma_grzalke:
+            painter.setPen(QPen(Qt.red if self.grzalka_wlaczona else Qt.gray, 3))
+            y_g = self.y + self.height - 20
+            painter.drawLine(int(self.x + 20), int(y_g), int(self.x + self.width - 20), int(y_g))
+            painter.drawText(int(self.x + 5), int(y_g - 5), f"{self.temperatura:.1f}°C")
+
+        painter.setPen(Qt.white)
+        painter.drawText(int(self.x), int(self.y - 10), self.nazwa)
+
+
+
+class EkranProcesu(QWidget):
+    def __init__(self, zbiorniki, rury, pompa):
+        super().__init__()
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("background-color: #222;")
+        
+        self.zbiorniki = zbiorniki
+        self.rury = rury
+        self.pompa = pompa
+        self.setMinimumSize(800, 500)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        for r in self.rury: r.draw(p)
+        for z in self.zbiorniki: z.draw(p)
+        self.pompa.draw(p)
+
+class EkranRaportow(QWidget):
+    def __init__(self, zbiorniki):
+        super().__init__()
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("background-color: #222; color: white;")
+        
+        self.zbiorniki = zbiorniki
+        layout = QVBoxLayout()
+        
+        self.info_box = QTextEdit()
+        self.info_box.setReadOnly(True)
+        self.info_box.setStyleSheet("""
+            QTextEdit {
+                background-color: #333; 
+                color: #0f0; 
+                border: 1px solid #555;
+                font-family: Consolas, monospace; 
+                font-size: 14px;
+            }
+        """)
+        
+        lbl = QLabel("RAPORTY OPERACYJNE CZASU RZECZYWISTEGO")
+        lbl.setStyleSheet("font-weight: bold; font-size: 14px; color: white; background: transparent;")
+        
+        layout.addWidget(lbl)
+        layout.addWidget(self.info_box)
+        self.setLayout(layout)
+
+    def aktualizuj(self):
+        text = f"=== STATUS SYSTEMU SCADA ===\n"
+        text += f"CZAS SYSTEMOWY: {datetime.datetime.now().strftime('%H:%M:%S')}\n"
+        text += "="*40 + "\n\n"
+        
+        total_vol = 0
+        for z in self.zbiorniki:
+            text += f"[{z.nazwa}]\n"
+            text += f"  > Poziom cieczy:   {z.aktualna_ilosc:6.2f} / {z.pojemnosc:.0f} L ({z.poziom*100:5.1f}%)\n"
+            text += f"  > Temperatura:     {z.temperatura:6.2f} °C\n"
+            
+            status = "W NORMIE"
+            if z.czy_pelny(): status = "PEŁNY (MAX)"
+            elif z.czy_pusty(): status = "PUSTY (MIN)"
+            
+            text += f"  > Status zbiornika: {status}\n"
+            
+            if z.ma_grzalke:
+                grzanie = "WŁĄCZONA" if z.grzalka_wlaczona else "WYŁĄCZONA"
+                text += f"  > Stan grzałki:     {grzanie}\n"
+                
+            text += "-"*30 + "\n"
+            total_vol += z.aktualna_ilosc
+        
+        text += f"\nSUMARYCZNA ILOŚĆ CIECZY: {total_vol:.2f} L"
+        self.info_box.setText(text)
+
+class EkranAlarmow(QWidget):
+    def __init__(self, zbiorniki):
+        super().__init__()
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("background-color: #222; color: white;")
+        
+        self.zbiorniki = zbiorniki
+        layout = QVBoxLayout()
+        
+        self.lista_alarmow = QListWidget()
+        self.lista_alarmow.setStyleSheet("""
+            QListWidget {
+                background-color: #333; 
+                color: red; 
+                font-weight: bold; 
+                font-size: 13px;
+                border: 1px solid #555;
+            }
+        """)
+        
+        lbl = QLabel("DZIENNIK ALARMÓW")
+        lbl.setStyleSheet("font-weight: bold; font-size: 14px; color: white; background: transparent;")
+        
+        layout.addWidget(lbl)
+        layout.addWidget(self.lista_alarmow)
+        self.setLayout(layout)
+
+    def sprawdz_alarmy(self):
+        self.lista_alarmow.clear()
+        alarm_flag = False
+        
+        for z in self.zbiorniki:
+            if z.temperatura > 80.0:
+                self.lista_alarmow.addItem(f"[CRITICAL] {z.nazwa}: Wysoka temperatura ({z.temperatura:.1f}°C)!")
+                alarm_flag = True
+            
+            if z.czy_pelny():
+                self.lista_alarmow.addItem(f"[WARNING] {z.nazwa}: Ryzyko przelania! Stan > 99%")
+                alarm_flag = True
+            
+            if z.czy_pusty() and "Z1" not in z.nazwa:
+                self.lista_alarmow.addItem(f"[INFO] {z.nazwa}: Zbiornik jest pusty.")
+        
+        if not alarm_flag:
+            self.lista_alarmow.addItem("[OK] System pracuje stabilnie. Brak aktywnych alarmów.")
+            self.lista_alarmow.setStyleSheet("background-color: #333; color: lightgreen; font-weight: bold; border: 1px solid #555;")
+        else:
+            self.lista_alarmow.setStyleSheet("background-color: #333; color: #ff5555; font-weight: bold; border: 1px solid #555;")
+
+
+
+class SystemSCADA(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Panel Operatorski")
+        self.setFixedSize(1000, 750)
+        self.setStyleSheet("background-color: #222; color: white;")
+        
+        self.z1 = Zbiornik(50, 50, nazwa="Z1 (Magazyn)")
+        self.z2 = Zbiornik(450, 50, nazwa="Z2 (Bufor)")
+        self.z3 = Zbiornik(250, 350, nazwa="Z3 (Grzanie)", ma_grzalke=True)
+        self.z4 = Zbiornik(650, 350, nazwa="Z4 (Chłodzenie)")
+        self.zbiorniki = [self.z1, self.z2, self.z3, self.z4]
+        
+        self.pompa = Pompa(250, 230)
+
+        p1_start = self.z1.punkt_dol_srodek()    
+        p1_end = self.z2.punkt_lewa_srodek()     
+        self.rura1 = Rura([
+            p1_start,
+            (p1_start[0], p1_start[1] + 40),
+            (p1_end[0] - 50, p1_start[1] + 40),
+            (p1_end[0] - 50, p1_end[1]),
+            p1_end
+        ])
+        
+        p2_start = self.z2.punkt_dol_srodek()
+        p2_end = self.z3.punkt_gora_srodek()
+        mid_y = 280 
+        self.rura2 = Rura([p2_start, (p2_start[0], mid_y), (p2_end[0], mid_y), p2_end])
+        
+        p3_end = self.z4.punkt_gora_srodek()
+        self.rura3 = Rura([(p2_start[0], mid_y), (p3_end[0], mid_y), p3_end])
+        
+        self.rury = [self.rura1, self.rura2, self.rura3]
+        self.running = False
+        self.flow_speed = 0.8
+
+        main_layout = QVBoxLayout()
+        self.setLayout(main_layout)
+
+        param_group = QGroupBox("Parametry Początkowe Procesu")
+        param_group.setStyleSheet("QGroupBox { font-weight: bold; border: 1px solid gray; margin-top: 10px; } QGroupBox::title { subcontrol-origin: margin; left: 10px; padding: 0 3px; }")
+        param_layout = QHBoxLayout()
+        
+        lbl_info = QLabel("Poziom startowy Z1:")
+        self.slider_z1 = QSlider(Qt.Horizontal)
+        self.slider_z1.setRange(0, 100)
+        self.slider_z1.setValue(100)
+        self.slider_z1.valueChanged.connect(self.ustaw_parametry_startowe)
+        
+        param_layout.addWidget(lbl_info)
+        param_layout.addWidget(self.slider_z1)
+        param_group.setLayout(param_layout)
+        main_layout.addWidget(param_group)
+
+        self.tabs = QTabWidget()
+        self.tabs.setStyleSheet("""
+            QTabWidget::pane { 
+                border: 1px solid #444; 
+                background-color: #222; 
+            }
+            QTabBar::tab { 
+                background: #333; 
+                color: #aaa; 
+                padding: 10px; 
+                border: 1px solid #444;
+            }
+            QTabBar::tab:selected { 
+                background: #555; 
+                color: white; 
+                font-weight: bold; 
+            }
+        """)
+        
+        self.ekran_procesu = EkranProcesu(self.zbiorniki, self.rury, self.pompa)
+        self.ekran_raportow = EkranRaportow(self.zbiorniki)
+        self.ekran_alarmow = EkranAlarmow(self.zbiorniki)
+        
+        self.tabs.addTab(self.ekran_procesu, "1. Widok Instalacji")
+        self.tabs.addTab(self.ekran_raportow, "2. Raporty")
+        self.tabs.addTab(self.ekran_alarmow, "3. Alarmy")
+        
+        self.tabs.currentChanged.connect(self.odswiez_aktywna_zakladke)
+        
+        main_layout.addWidget(self.tabs)
+
+        control_panel = QHBoxLayout()
+        
+        self.btn_start = QPushButton("START SYMULACJI")
+        self.btn_start.setMinimumHeight(40)
+        self.btn_start.setStyleSheet("background-color: #444; font-weight: bold;")
+        self.btn_start.clicked.connect(self.przelacz_symulacje)
+        
+        self.btn_pompa = QPushButton("Przełącz Pompę")
+        self.btn_pompa.setMinimumHeight(40)
+        self.btn_pompa.setStyleSheet("background-color: #555;")
+        self.btn_pompa.clicked.connect(self.przelacz_pompe)
+        
+        self.btn_grzalka = QPushButton("Przełącz Grzałkę Z3")
+        self.btn_grzalka.setMinimumHeight(40)
+        self.btn_grzalka.setStyleSheet("background-color: #555;")
+        self.btn_grzalka.clicked.connect(self.przelacz_grzalka)
+        
+        control_panel.addWidget(self.btn_start)
+        control_panel.addWidget(self.btn_pompa)
+        control_panel.addWidget(self.btn_grzalka)
+        main_layout.addLayout(control_panel)
+
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.cykl_procesu)
+        
+        self.ustaw_parametry_startowe()
+        self.odswiez_aktywna_zakladke() 
+
+    def ustaw_parametry_startowe(self):
+        if not self.running:
+            val = self.slider_z1.value()
+            self.z1.ustaw_poczatkowy_stan(float(val))
+            self.odswiez_aktywna_zakladke()
+
+    def przelacz_symulacje(self):
+        if self.running: 
+            self.timer.stop()
+            self.btn_start.setText("START SYMULACJI")
+            self.btn_start.setStyleSheet("background-color: #444; color: white; font-weight: bold;")
+            self.slider_z1.setEnabled(True)
+        else: 
+            self.timer.start(20) 
+            self.btn_start.setText("ZATRZYMAJ PROCES")
+            self.btn_start.setStyleSheet("background-color: #d32f2f; color: white; font-weight: bold;")
+            self.slider_z1.setEnabled(False)
+        self.running = not self.running
+
+    def przelacz_pompe(self):
+        self.pompa.przelacz()
+        self.odswiez_aktywna_zakladke()
+
+    def przelacz_grzalka(self):
+        self.z3.grzalka_wlaczona = not self.z3.grzalka_wlaczona
+        self.odswiez_aktywna_zakladke()
+
+    def odswiez_aktywna_zakladke(self):
+        idx = self.tabs.currentIndex()
+        if idx == 0:
+            self.ekran_procesu.update()
+        elif idx == 1:
+            self.ekran_raportow.aktualizuj()
+        elif idx == 2:
+            self.ekran_alarmow.sprawdz_alarmy()
+
+    def cykl_procesu(self):
+        for z in self.zbiorniki: z.symuluj_temp()
+
+        plynie_1 = False
+        if self.pompa.aktywna and not self.z1.czy_pusty() and not self.z2.czy_pelny():
+            ilosc, temp = self.z1.usun_ciecz(self.flow_speed)
+            self.z2.dodaj_ciecz(ilosc, temp)
+            plynie_1 = True
+        self.rura1.ustaw_przeplyw(plynie_1)
+
+        plynie_2 = False
+        plynie_3 = False
+        if self.z2.aktualna_ilosc > 5.0:
+            dostepne, temp_z2 = self.z2.usun_ciecz(self.flow_speed * 1.5)
+            polowa = dostepne / 2.0
+            if not self.z3.czy_pelny():
+                self.z3.dodaj_ciecz(polowa, temp_z2); plynie_2 = True
+            if not self.z4.czy_pelny():
+                self.z4.dodaj_ciecz(polowa, temp_z2); plynie_3 = True
+        self.rura2.ustaw_przeplyw(plynie_2)
+        self.rura3.ustaw_przeplyw(plynie_3)
+
+        self.odswiez_aktywna_zakladke()
+
+if __name__ == '__main__':
+    app = QApplication(sys.argv)
+    window = SystemSCADA()
+    window.show()
+    sys.exit(app.exec_())
